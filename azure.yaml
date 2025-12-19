@@ -1,0 +1,58 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/main/schemas/v1.0/azure.yaml.json
+
+name: hybrid-ai-foundry-local-and-microsoft-foundry
+metadata:
+  template: hybrid-ai-foundry-local-and-microsoft-foundry
+
+infra:
+  provider: bicep
+  path: infra
+
+# フック: プロビジョニング後に接続文字列を.envに書き込む
+hooks:
+  postprovision:
+    windows:
+      shell: pwsh
+      run: |
+        $storageAccountName = azd env get-value AZURE_STORAGE_ACCOUNT_NAME
+        $resourceGroup = azd env get-value AZURE_RESOURCE_GROUP
+
+        # ストレージアカウントの接続文字列を取得
+        $connectionString = az storage account show-connection-string `
+          --name $storageAccountName `
+          --resource-group $resourceGroup `
+          --query connectionString `
+          --output tsv
+
+        # .envファイルに追記
+        $envFile = ".env"
+        $content = Get-Content $envFile -Raw -ErrorAction SilentlyContinue
+
+        if ($content -match "AZURE_STORAGE_CONNECTION_STRING") {
+          $content = $content -replace 'AZURE_STORAGE_CONNECTION_STRING=.*', "AZURE_STORAGE_CONNECTION_STRING=`"$connectionString`""
+        } else {
+          Add-Content $envFile "`nAZURE_STORAGE_CONNECTION_STRING=`"$connectionString`""
+        }
+
+        Write-Host "Azure Storage connection string has been set in .env"
+    posix:
+      shell: bash
+      run: |
+        STORAGE_ACCOUNT_NAME=$(azd env get-value AZURE_STORAGE_ACCOUNT_NAME)
+        RESOURCE_GROUP=$(azd env get-value AZURE_RESOURCE_GROUP)
+
+        # ストレージアカウントの接続文字列を取得
+        CONNECTION_STRING=$(az storage account show-connection-string \
+          --name $STORAGE_ACCOUNT_NAME \
+          --resource-group $RESOURCE_GROUP \
+          --query connectionString \
+          --output tsv)
+
+        # .envファイルに追記
+        if grep -q "AZURE_STORAGE_CONNECTION_STRING" .env 2>/dev/null; then
+          sed -i "s|AZURE_STORAGE_CONNECTION_STRING=.*|AZURE_STORAGE_CONNECTION_STRING=\"$CONNECTION_STRING\"|" .env
+        else
+          echo "AZURE_STORAGE_CONNECTION_STRING=\"$CONNECTION_STRING\"" >> .env
+        fi
+
+        echo "Azure Storage connection string has been set in .env"
